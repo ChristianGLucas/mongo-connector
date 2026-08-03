@@ -1,0 +1,177 @@
+name: christiangeorgelucas/mongo-connector
+version: 0.1.0
+language: go
+description: >-
+  Generic document-database connector over the MongoDB WIRE PROTOCOL — the
+  document-store STATE pillar for agents, alongside sql-connector
+  (relational) and blob-connector (object storage). The wire protocol is a
+  de-facto standard, so this ONE package covers MongoDB, MongoDB Atlas,
+  FerretDB, AWS DocumentDB, and Azure CosmosDB's Mongo API. This package is
+  NOT directly invocable: it publishes a generalized (kind: generic) node
+  template per operation, and a consumer binds one to a real deployment as a
+  reusable Instance (one per deployment/credential) via `axiom instance
+  create`. An Instance pins the connection (a literal URI for a public/demo
+  deployment, or an instance-declared tenant secret for a private one) so
+  its own callers never see connection details at all — only the
+  collection-shaped fields (database, collection, filter, document, etc).
+  Documents/filters/updates/pipelines travel as JSON strings — plain JSON or
+  MongoDB canonical Extended JSON, freely mixed — so ObjectId/date/int64/
+  decimal128 values round-trip through the JSON envelope precisely; every
+  node returns result documents the same way. Full CRUD/introspection/
+  aggregation templates (unary) plus a true streaming cursor template
+  (pipeline) for unbounded result sets. Boundary: bson-tools parses raw BSON
+  BYTES offline (no connection, no server) — this package EXECUTES against
+  a live deployment; the two never overlap.
+nodes:
+    - name: Ping
+      input: PingRequest
+      output: PingResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind to a real MongoDB-wire-protocol deployment
+        via an Instance before use (`axiom instance create --generic-package
+        christiangeorgelucas/mongo-connector --generic-node Ping ...`); not
+        directly invocable. Checks connectivity and reads back the server's
+        version via `buildInfo`, plus a best-effort implementation guess
+        (MongoDB vs FerretDB). Returns a structured error — never a
+        response with zero-valued fields — on an unreachable host, auth
+        failure, or timeout, within a bounded connect timeout.
+    - name: ListDatabases
+      input: ListDatabasesRequest
+      output: ListDatabasesResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Lists databases visible to the connection, for agent
+        introspection.
+    - name: ListCollections
+      input: ListCollectionsRequest
+      output: ListCollectionsResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Lists collections (and views) within one database, so an
+        agent can discover what exists before writing a query against it.
+    - name: InsertOne
+      input: InsertOneRequest
+      output: InsertOneResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Inserts one document (JSON or canonical Extended JSON;
+        see the message docs for the ObjectId/date/int64 wrapper syntax)
+        and returns its `_id`. At-least-once node invocation means a
+        retried delivery can insert a SECOND document if you didn't supply
+        your own `_id` — see the field docs for detail.
+    - name: InsertMany
+      input: InsertManyRequest
+      output: InsertManyResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Inserts multiple documents in one call, ordered
+        (stop-on-first-failure) or unordered (attempt every document).
+        Same at-least-once duplication hazard as InsertOne, per document.
+    - name: FindOne
+      input: FindOneRequest
+      output: FindOneResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Finds at most one document matching a filter. A
+        well-formed request matching nothing is not an error — it comes
+        back as found:false, not a structured failure.
+    - name: Find
+      input: FindRequest
+      output: FindResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Finds documents matching a filter and returns the full
+        matched set (subject to an optional `limit`) — a BOUNDED result
+        shape. Use StreamFind instead when the result set may be large;
+        Find materializes everything in memory before returning.
+    - name: UpdateOne
+      input: UpdateOneRequest
+      output: UpdateOneResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Updates at most one document matching a filter using
+        MongoDB update-operator syntax (e.g. $set), with optional upsert.
+        At-least-once idempotency hazard: $set-only updates are safe to
+        retry; $inc/$push and similar are not — see the field docs.
+    - name: UpdateMany
+      input: UpdateManyRequest
+      output: UpdateManyResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Updates every document matching a filter. Same operator
+        syntax and idempotency hazards as UpdateOne, applied across every
+        matched document; upsert still inserts at most ONE new document
+        even under "many."
+    - name: DeleteOne
+      input: DeleteOneRequest
+      output: DeleteOneResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Deletes at most one document matching a filter.
+        Naturally idempotent under at-least-once retry: deleting an
+        already-gone document reports deleted_count:0, never an error.
+    - name: DeleteMany
+      input: DeleteManyRequest
+      output: DeleteManyResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Deletes every document matching a filter. Same
+        idempotency note as DeleteOne, applied across every matched
+        document.
+    - name: CountDocuments
+      input: CountDocumentsRequest
+      output: CountDocumentsResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Counts documents matching a filter without returning
+        them.
+    - name: Aggregate
+      input: AggregateRequest
+      output: AggregateResponse
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Runs a server-side aggregation pipeline — entirely
+        caller-authored, as you would write it in mongosh — and returns
+        the results verbatim; this node does not build or police pipeline
+        stages.
+    - name: StreamFind
+      input: StreamFindRequest
+      output: StreamFindFrame
+      type: pipeline
+      kind: generic
+      generic_ports: [input]
+      description: >-
+        GENERIC TEMPLATE — bind via an Instance before use; not directly
+        invocable. Finds documents matching a filter and streams results
+        one document per frame using a real server-side cursor — the full
+        result set is never materialized in memory, making this the right
+        choice for a collection scan too large to return from Find. Each
+        frame carries one document, its 0-based doc_index, and is_final
+        (true only on the last frame emitted; a zero-match filter emits no
+        frames at all).

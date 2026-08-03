@@ -1,0 +1,527 @@
+// This file defines the data contracts (messages) for your Axiom package.
+// Every node's --input and --output refers to a message defined here.
+//
+// Run `axiom create message <Name>` to scaffold a new message below.
+// Run `axiom generate` to compile these definitions into language bindings in gen/.
+//
+// DOCUMENTATION
+//   Comments written directly above a message or field declaration are extracted
+//   automatically at publish time and shown in the Axiom registry as documentation.
+//   Write your descriptions there — no separate doc files needed.
+//
+//   Leading comment  (no blank line before the declaration) → registry description ✓
+//   Detached comment (blank line before the declaration)    → ignored by registry  ✗
+//
+// This file is yours to edit. Axiom only appends new message blocks — it never
+// overwrites or removes content you have written.
+
+syntax = "proto3";
+
+package christiangeorgelucas.mongo_connector;
+
+option go_package = ".;gen";
+
+// How to reach the target MongoDB-wire-protocol deployment (MongoDB, Atlas,
+// FerretDB, AWS DocumentDB, Azure CosmosDB Mongo API — anything speaking the
+// wire protocol). THIS FIELD IS NOT SET BY END CALLERS — it is a GENERIC
+// port: whoever binds this template to a real deployment via
+// `axiom instance create` pins it once, either as a literal URI constant
+// (appropriate for a public, non-sensitive deployment) or, for a private
+// deployment, by declaring the secret's name in the Instance's own
+// required_secrets and pinning uri_secret_name to that same name — that is
+// the mechanism that actually delivers a secret here (a bare, undeclared,
+// caller-chosen secret name does NOT get delivered). Once bound, an
+// Instance's own callers see only the collection-shaped fields (database,
+// collection, filter, document, etc.) — never this message. Set exactly one
+// of the two fields below; uri_secret_name takes precedence when both are
+// set.
+message Connection {
+  // Name of the Instance-declared tenant secret holding the full connection
+  // URI, e.g. "mongodb://user:pass@host:27017" or
+  // "mongodb+srv://user:pass@cluster.example.mongodb.net". Resolved via
+  // ax.Secrets().Get() at invocation time — this message and this
+  // connector's own error messages never carry the URI's password. Only
+  // deliverable when the binding Instance declares this exact name in its
+  // own required_secrets — see the message comment above. Takes precedence
+  // over `uri` when both are set.
+  string uri_secret_name = 1;
+  // A literal connection URI, pinned by the binding Instance as an adapter
+  // constant rather than resolved from a secret. Appropriate ONLY for a
+  // publicly-documented or throwaway credential (e.g. a local/self-hosted
+  // demo deployment) — an Instance's config (including this pinned value)
+  // is visible in the Instance's own definition, so a real credential
+  // belongs in uri_secret_name instead. Leaving BOTH fields empty is a
+  // structured error, not a crash.
+  string uri = 2;
+}
+
+// Check connectivity to a MongoDB-wire-protocol deployment and read back its
+// server/wire version.
+message PingRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+}
+
+// The result of a successful Ping. An unreachable host, auth failure, or
+// timeout is returned as a structured node error instead of a response with
+// empty/zero fields — a caller can rely on getting THIS message back only on
+// genuine success.
+message PingResponse {
+  // The server's self-reported version string from the `buildInfo` command
+  // (e.g. "7.0.5", or FerretDB's own reported version when running behind
+  // that proxy).
+  string server_version = 1;
+  // Best-effort implementation identification from `buildInfo` (e.g.
+  // "MongoDB", "FerretDB") when the server reports enough to distinguish it.
+  // Empty when undeterminable — nice-to-have only, never load-bearing.
+  string implementation = 2;
+  // Round-trip time of the connect + buildInfo call, in milliseconds.
+  int64 latency_ms = 3;
+}
+
+// List databases visible to the connection, for agent introspection.
+message ListDatabasesRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+}
+
+// One database visible to the connection.
+message DatabaseInfo {
+  // Database name.
+  string name = 1;
+  // Approximate on-disk size in bytes, as reported by `listDatabases`.
+  int64 size_on_disk = 2;
+  // True when the server reports this database as empty (no collections).
+  bool empty = 3;
+}
+
+// The result of a ListDatabases call.
+message ListDatabasesResponse {
+  // Every database found, in the order the server returned them.
+  repeated DatabaseInfo databases = 1;
+}
+
+// List collections (and views) within one database, for agent introspection
+// before writing a query against it.
+message ListCollectionsRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database to list collections from. Required.
+  string database = 2;
+}
+
+// One collection or view within a database.
+message CollectionInfo {
+  // Collection (or view) name.
+  string name = 1;
+  // "collection" or "view", exactly as the server's `listCollections`
+  // command reports it.
+  string type = 2;
+}
+
+// The result of a ListCollections call.
+message ListCollectionsResponse {
+  // Every collection/view found, in the order the server returned them.
+  repeated CollectionInfo collections = 1;
+}
+
+// Insert one new document. If the document omits `_id`, the server generates
+// a new ObjectId for it.
+//
+// IDEMPOTENCY HAZARD: Axiom invokes nodes at-least-once — a transport
+// timeout/retry can cause this node to run again for the same logical
+// execution, which means the SAME insert can be attempted more than once. If
+// the document has no caller-supplied `_id`, a retried delivery WILL insert
+// a second, duplicate document (the server generates a fresh ObjectId each
+// time — there is nothing to collide on). Supply your own deterministic
+// `_id` in the document (e.g. derived from a natural business key) to make
+// retries safely idempotent: a retried insert of the same `_id` fails with a
+// typed duplicate-key error instead of silently duplicating data.
+message InsertOneRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database containing the collection.
+  string database = 2;
+  // Collection to insert into.
+  string collection = 3;
+  // The document to insert, as JSON. Plain JSON works for ordinary
+  // scalars/strings/numbers/booleans/null/arrays/objects; use MongoDB
+  // canonical Extended JSON (https://www.mongodb.com/docs/manual/reference/mongodb-extended-json/)
+  // wrapper syntax when you need to control a type the wire protocol
+  // distinguishes but plain JSON cannot express precisely — e.g.
+  // {"_id": {"$oid": "..."}} for an ObjectId, {"$date": "2024-01-15T00:00:00Z"}
+  // for a BSON date (vs. a plain string), or {"$numberLong": "9007199254740993"}
+  // for an int64 beyond JSON's safe-integer range. Both forms parse through
+  // the same relaxed-mode Extended JSON reader, so canonical wrappers and
+  // plain JSON literals may be freely mixed in one document.
+  string document = 4;
+}
+
+// The result of a successful InsertOne.
+message InsertOneResponse {
+  // The inserted document's `_id`, as canonical Extended JSON (e.g.
+  // {"$oid":"..."} when the server generated a new ObjectId, or the exact
+  // value you supplied — re-encoded canonically — if you set `_id`
+  // yourself).
+  string inserted_id = 1;
+}
+
+// Insert multiple new documents in one call.
+//
+// IDEMPOTENCY HAZARD: same at-least-once risk as InsertOne, per document —
+// documents with no caller-supplied `_id` WILL be duplicated on a retried
+// delivery. Supply your own deterministic `_id` per document to make
+// retries safely idempotent.
+message InsertManyRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database containing the collection.
+  string database = 2;
+  // Collection to insert into.
+  string collection = 3;
+  // Documents to insert, each JSON (see InsertOneRequest.document for the
+  // accepted syntax). Must be non-empty.
+  repeated string documents = 4;
+  // When true (the default MongoDB behavior), the server stops at the
+  // first failing document and every document after it is NOT inserted.
+  // When false, the server attempts every document and reports every
+  // failure — inserted_count may then be less than len(documents) even on
+  // a response with no node-level error.
+  bool ordered = 5;
+}
+
+// The result of an InsertMany call.
+message InsertManyResponse {
+  // One inserted `_id` per successfully-inserted document, in the same
+  // order as the request's `documents` (canonical Extended JSON per
+  // InsertOneResponse.inserted_id).
+  repeated string inserted_ids = 1;
+  // Count of documents actually inserted — may be less than
+  // len(documents) when ordered=false and some documents failed.
+  int64 inserted_count = 2;
+}
+
+// Find at most one document matching a filter.
+message FindOneRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database containing the collection.
+  string database = 2;
+  // Collection to query.
+  string collection = 3;
+  // Filter as JSON (see InsertOneRequest.document for the accepted
+  // syntax). Empty string (or "{}") matches any document.
+  string filter = 4;
+  // Optional projection as JSON, e.g. {"name": 1, "_id": 0}. Empty means
+  // "return every field."
+  string projection = 5;
+}
+
+// The result of a FindOne call. A well-formed request that simply matches
+// nothing is NOT an error — it comes back as `found: false`, distinguishing
+// "no match" from every genuine failure (malformed filter, unreachable host,
+// auth failure), which are returned as structured node errors instead.
+message FindOneResponse {
+  // The matched document, as canonical Extended JSON. Empty when found is
+  // false.
+  string document = 1;
+  // True when a document matched; false when no document matched (in which
+  // case `document` is empty — this is the ONLY reliable not-found signal).
+  bool found = 2;
+}
+
+// Find documents matching a filter and return them in full. This is a
+// BOUNDED result shape: the whole matched set (or the first `limit`
+// documents, if set) is materialized in memory before returning. Use
+// StreamFind instead when the result set may be large — Find is not
+// appropriate for unbounded scans.
+message FindRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database containing the collection.
+  string database = 2;
+  // Collection to query.
+  string collection = 3;
+  // Filter as JSON (see InsertOneRequest.document for the accepted
+  // syntax). Empty string (or "{}") matches every document.
+  string filter = 4;
+  // Optional projection as JSON, e.g. {"name": 1, "_id": 0}. Empty means
+  // "return every field."
+  string projection = 5;
+  // Optional sort as JSON, e.g. {"created_at": -1} for descending. Empty
+  // means "server's natural order" (unspecified, not guaranteed stable).
+  string sort = 6;
+  // Caps the number of documents returned; 0 means "no cap" (return every
+  // matching document — bounded only by the platform's own transport size
+  // limits, not by this node). This is purely a RESULT-SHAPE choice, not a
+  // DoS control. When more documents matched than `limit`, `truncated` is
+  // set true on the response and only the first `limit` documents (after
+  // `skip`, in `sort` order) are returned.
+  int32 limit = 7;
+  // Number of matching documents to skip before returning results, e.g.
+  // for simple pagination. 0 means "don't skip any."
+  int32 skip = 8;
+}
+
+// The result of a Find call.
+message FindResponse {
+  // Matched documents, in the order the server returned them (canonical
+  // Extended JSON per document), subject to `limit`/`skip`.
+  repeated string documents = 1;
+  // Number of documents included in `documents` (i.e. len(documents) —
+  // provided so callers don't need to count the repeated field
+  // themselves).
+  int64 count = 2;
+  // True when more documents matched the filter than `limit` allowed and
+  // the result was capped; always false when `limit` was 0 (no cap
+  // requested).
+  bool truncated = 3;
+}
+
+// Update at most one document matching a filter, using MongoDB update
+// operators (e.g. $set, $inc, $unset, $push).
+//
+// IDEMPOTENCY HAZARD: at-least-once delivery means a retried call can apply
+// this update more than once. An update built entirely from $set (setting
+// fields to fixed values) is naturally idempotent — applying it twice
+// yields the same result as applying it once. An update using $inc, $push,
+// $addToSet-without-$each, or any operator whose effect depends on the
+// document's CURRENT state is NOT idempotent — a retried delivery will
+// increment/append/mutate a second time. Prefer $set-based updates, or a
+// filter condition that makes the update a no-op once already applied
+// (e.g. `{"status": {"$ne": "shipped"}}` alongside `{"$set": {"status":
+// "shipped"}}`), when retry-safety matters.
+message UpdateOneRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database containing the collection.
+  string database = 2;
+  // Collection to update.
+  string collection = 3;
+  // Filter as JSON selecting the document to update (see
+  // InsertOneRequest.document for the accepted syntax).
+  string filter = 4;
+  // Update document as JSON, using MongoDB update-operator syntax (e.g.
+  // {"$set": {"status": "active"}}). A plain replacement document with no
+  // operators is also accepted (MongoDB replaces the whole document except
+  // `_id` in that case).
+  string update = 5;
+  // When true and no document matches `filter`, the server inserts a new
+  // document instead (derived from `filter` plus `update`'s effects). When
+  // false (default), no match means matched_count=0, modified_count=0,
+  // upserted=false, with no error.
+  bool upsert = 6;
+}
+
+// The result of an UpdateOne call.
+message UpdateOneResponse {
+  // Number of documents that matched `filter` (0 or 1). Always 0 when
+  // `upsert` inserted a new document (nothing existed to match).
+  int64 matched_count = 1;
+  // Number of documents actually modified (0 or 1). Can be 0 even when
+  // matched_count is 1, if the update had no actual effect (e.g. $set-ing a
+  // field to the value it already had).
+  int64 modified_count = 2;
+  // The `_id` of the newly-inserted document, as canonical Extended JSON,
+  // when `upserted` is true. Empty otherwise.
+  string upserted_id = 3;
+  // True when `upsert` caused a NEW document to be inserted (no document
+  // matched `filter`).
+  bool upserted = 4;
+}
+
+// Update every document matching a filter. Same operator syntax and same
+// idempotency hazards as UpdateOne (applied across every matched document).
+message UpdateManyRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database containing the collection.
+  string database = 2;
+  // Collection to update.
+  string collection = 3;
+  // Filter as JSON selecting the documents to update. Empty (or "{}")
+  // matches every document in the collection — use deliberately.
+  string filter = 4;
+  // Update document as JSON, using MongoDB update-operator syntax (see
+  // UpdateOneRequest.update).
+  string update = 5;
+  // When true and no document matches `filter`, the server inserts exactly
+  // ONE new document (MongoDB's upsert semantics for UpdateMany always
+  // insert at most one document, regardless of "many" in the name).
+  bool upsert = 6;
+}
+
+// The result of an UpdateMany call.
+message UpdateManyResponse {
+  // Number of documents that matched `filter`.
+  int64 matched_count = 1;
+  // Number of documents actually modified (may be less than matched_count
+  // if some matches had no actual effect from `update`).
+  int64 modified_count = 2;
+  // The `_id` of the newly-inserted document, as canonical Extended JSON,
+  // when `upserted` is true. Empty otherwise.
+  string upserted_id = 3;
+  // True when `upsert` caused a new document to be inserted.
+  bool upserted = 4;
+}
+
+// Delete at most one document matching a filter. Deleting when nothing
+// matches is a successful no-op (deleted_count: 0), not an error — this
+// node is naturally idempotent under at-least-once retry: re-deleting an
+// already-gone document simply reports deleted_count: 0 again.
+message DeleteOneRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database containing the collection.
+  string database = 2;
+  // Collection to delete from.
+  string collection = 3;
+  // Filter as JSON selecting the document to delete.
+  string filter = 4;
+}
+
+// The result of a DeleteOne call.
+message DeleteOneResponse {
+  // Number of documents deleted (0 or 1).
+  int64 deleted_count = 1;
+}
+
+// Delete every document matching a filter. Same idempotency note as
+// DeleteOne — re-running against an already-emptied filter reports 0, never
+// an error.
+message DeleteManyRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database containing the collection.
+  string database = 2;
+  // Collection to delete from.
+  string collection = 3;
+  // Filter as JSON selecting the documents to delete. Empty (or "{}")
+  // matches — and deletes — every document in the collection. Use
+  // deliberately.
+  string filter = 4;
+}
+
+// The result of a DeleteMany call.
+message DeleteManyResponse {
+  // Number of documents deleted.
+  int64 deleted_count = 1;
+}
+
+// Count documents matching a filter, without returning them.
+message CountDocumentsRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database containing the collection.
+  string database = 2;
+  // Collection to count in.
+  string collection = 3;
+  // Filter as JSON. Empty (or "{}") counts every document in the
+  // collection.
+  string filter = 4;
+}
+
+// The result of a CountDocuments call.
+message CountDocumentsResponse {
+  // Number of documents matching `filter`.
+  int64 count = 1;
+}
+
+// Run a server-side aggregation pipeline and return its results. The
+// pipeline is entirely CALLER-AUTHORED: this node does not build, validate,
+// or police pipeline stages — it transports your pipeline to the server and
+// returns whatever the server produces, verbatim. There is no query-building
+// help here by design; author your own $match/$group/$project/etc. stages as
+// you would in mongosh.
+message AggregateRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database containing the collection.
+  string database = 2;
+  // Collection to run the pipeline against.
+  string collection = 3;
+  // The aggregation pipeline as a JSON array of stage documents, e.g.
+  // `[{"$match": {"status": "active"}}, {"$group": {"_id": "$region",
+  // "total": {"$sum": "$amount"}}}]`. Required, must be a JSON array (even
+  // a single-stage pipeline needs the surrounding `[...]`).
+  string pipeline = 4;
+  // Optional convenience cap on the number of result documents returned;
+  // 0 means "return exactly what your pipeline produces" (recommended —
+  // add your own $limit stage if you want the server itself to stop
+  // early). When set > 0, this node appends one more `{"$limit": limit}`
+  // stage AFTER your own pipeline stages purely for RESULT-SHAPE
+  // convenience — it is not a security control, and it runs after (not
+  // instead of) whatever your own pipeline already computed.
+  int32 limit = 5;
+}
+
+// The result of an Aggregate call.
+message AggregateResponse {
+  // Result documents, in the order the server returned them (canonical
+  // Extended JSON per document).
+  repeated string results = 1;
+  // Number of documents in `results` (i.e. len(results)).
+  int64 count = 2;
+  // True when `limit` was set > 0 and the appended convenience `$limit`
+  // stage actually cut off further results; always false when `limit` was
+  // 0.
+  bool truncated = 3;
+}
+
+// Find documents matching a filter and stream them one at a time off a
+// real server-side cursor — the unbounded-result-set answer, and this
+// package's flagship pipeline node. The full result set is never
+// materialized in memory at once, unlike Find; use this for any collection
+// scan that might return more documents than comfortably fits in one
+// response.
+message StreamFindRequest {
+  // Target deployment connection.
+  Connection connection = 1;
+  // Database containing the collection.
+  string database = 2;
+  // Collection to query.
+  string collection = 3;
+  // Filter as JSON (see InsertOneRequest.document for the accepted
+  // syntax). Empty string (or "{}") matches every document.
+  string filter = 4;
+  // Optional projection as JSON. Empty means "return every field."
+  string projection = 5;
+  // Optional sort as JSON, e.g. {"_id": 1}. Empty means server natural
+  // order. NOTE: sorting a large unindexed result forces the server to
+  // buffer the whole sort in memory/temp files server-side before the
+  // first document streams back — prefer an indexed sort key (or no sort)
+  // for genuinely large collections.
+  string sort = 6;
+  // Caps the total number of documents streamed; 0 means "stream every
+  // matching document." Unlike Find, there is no `truncated` flag here —
+  // the stream simply ends (is_final true on the last frame emitted)
+  // whether it ended because the filter was exhausted or because `limit`
+  // was reached; both are ordinary, successful completions.
+  int32 limit = 7;
+  // Number of matching documents to skip before the first streamed frame.
+  int32 skip = 8;
+  // Server-side cursor batch size (documents fetched from the server per
+  // network round-trip); 0 uses the driver's own default (100 documents
+  // for the first batch, driver-managed thereafter). This tunes network
+  // efficiency only — it never changes which documents are returned or
+  // their order.
+  int32 batch_size = 9;
+}
+
+// One frame of a StreamFind response: exactly one matched document, plus
+// its position and a terminal marker.
+message StreamFindFrame {
+  // This frame's document, as canonical Extended JSON.
+  string document = 1;
+  // 0-based index of this document within the stream (after `skip` is
+  // applied — the first streamed document is always doc_index 0).
+  int64 doc_index = 2;
+  // Business-level terminal marker: true ONLY on the last frame emitted
+  // (which still carries a real document — there is no separate empty
+  // final frame). The platform's own transport-level terminal frame is
+  // empty and invisible to consumers reading frame payloads, so this field
+  // is the only reliable end-of-stream signal. A zero-match filter emits
+  // NO frames at all, which is itself the "no matches" signal — do not
+  // wait for a final frame that never arrives.
+  bool is_final = 3;
+}
