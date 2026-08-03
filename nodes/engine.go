@@ -70,6 +70,12 @@ func openClient(ctx context.Context, ax axiom.Context, conn *gen.Connection) (*m
 		return nil, err
 	}
 
+	// SetConnectTimeout/SetServerSelectionTimeout run AFTER ApplyURI, so
+	// this node's own connectTimeout always wins over any
+	// connectTimeoutMS/serverSelectionTimeoutMS a caller's URI sets (the
+	// driver applies option setters in call order) — a deliberate bound,
+	// not a bug, but worth knowing before assuming a URI-embedded timeout
+	// will be honored.
 	opts := options.Client().ApplyURI(uri).SetConnectTimeout(connectTimeout).SetServerSelectionTimeout(connectTimeout)
 	if err := opts.Validate(); err != nil {
 		// Deliberately NOT wrapping the underlying validation error: it may
