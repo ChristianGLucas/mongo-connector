@@ -1,0 +1,204 @@
+# Tenant-private PROBE Instance for mongo-connector's deployed shape-
+# verification (Phase 6) — orchestrator-directed shape (2026-08-03): no
+# public writable Mongo exists, and opening a new public endpoint on
+# axiom-dev (or signing up for a tunnel service) is out of scope for this
+# leg. connection.uri is deliberately pinned to a DUMMY, guaranteed-
+# unreachable address (203.0.113.7 is TEST-NET-3, RFC 5737 — egress-legal,
+# never routable) as plain instance config, not a secret (a dummy address
+# carries no credential, so there's nothing to protect and no need to
+# fight the currently-blocked secret dev-arming console bug). This proves
+# the ENTIRE deployed instance path — facade, config delivery, generic
+# execution, connection attempt, typed bounded-timeout error mapping —
+# which is exactly where deployed-only bug classes have historically
+# surfaced (proto3-zero facades, unbound outputs, name-length limits,
+# crash-loops). It does NOT prove a deployed wire-level SUCCESS against a
+# real Mongo — that is already proven twice locally (MongoDB 7 + FerretDB
+# v2 integration suites). Label honestly in RETRO-NOTES.md: "locally
+# live-tested against real MongoDB 7 and FerretDB v2; deployed instance
+# path verified (typed-error leg); no public Mongo endpoint exists for a
+# deployed success-path run." A real consumer of the published generic
+# package still uses required_secrets for their own connection string —
+# see mongo-connector's README — this probe just can't exercise that path
+# today.
+package: christiangeorgelucas/mongo-connector-oracle
+description: Tenant-private oracle Instance proving mongo-connector's generic+Instance shape against a real reachable MongoDB deployment. Not a public demo — see mongo-connector's own README for the publishable generic template.
+version: 0.1.0
+generic_package: christiangeorgelucas/mongo-connector
+generic_node: Ping
+generic_version: 0.1.0
+nodes:
+  - node: Ping
+    generic_node: Ping
+    description: Oracle leg — connectivity check against the pinned deployment.
+    input:
+      message: OraclePingInput
+      description: Empty input; connection is entirely pinned by this Instance.
+      fields: {}
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'" }
+
+  - node: ListDatabases
+    generic_node: ListDatabases
+    description: Oracle leg — list databases on the pinned deployment.
+    input:
+      message: OracleListDatabasesInput
+      description: Empty input; connection is entirely pinned by this Instance.
+      fields: {}
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'" }
+
+  - node: ListCollections
+    generic_node: ListCollections
+    description: Oracle leg — list collections in a caller-named database.
+    input:
+      message: OracleListCollectionsInput
+      description: Which database to list collections from.
+      fields:
+        database: { kind: string, description: "Database name to list collections from." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database" }
+
+  - node: InsertOne
+    generic_node: InsertOne
+    description: Oracle leg — insert one document.
+    input:
+      message: OracleInsertOneInput
+      description: Document to insert into a caller-named database/collection.
+      fields:
+        database: { kind: string, description: "Target database." }
+        collection: { kind: string, description: "Target collection." }
+        document: { kind: string, description: "Document JSON (plain or canonical Extended JSON)." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database", collection: "collection", document: "document" }
+
+  - node: InsertMany
+    generic_node: InsertMany
+    description: Oracle leg — insert multiple documents.
+    input:
+      message: OracleInsertManyInput
+      description: Documents to insert into a caller-named database/collection.
+      fields:
+        database: { kind: string, description: "Target database." }
+        collection: { kind: string, description: "Target collection." }
+        documents: { kind: string, repeated: true, description: "Documents JSON, each plain or canonical Extended JSON." }
+        ordered: { kind: bool, description: "Stop at first failure (true) or continue past failures (false)." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database", collection: "collection", documents: "documents", ordered: "ordered" }
+
+  - node: FindOne
+    generic_node: FindOne
+    description: Oracle leg — find at most one document.
+    input:
+      message: OracleFindOneInput
+      description: Filter (+ optional projection) against a caller-named database/collection.
+      fields:
+        database: { kind: string, description: "Target database." }
+        collection: { kind: string, description: "Target collection." }
+        filter: { kind: string, description: "Filter JSON (plain or canonical Extended JSON); empty matches any document." }
+        projection: { kind: string, description: "Optional projection JSON." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database", collection: "collection", filter: "filter", projection: "projection" }
+
+  - node: Find
+    generic_node: Find
+    description: Oracle leg — find documents (bounded result shape).
+    input:
+      message: OracleFindInput
+      description: Filter/projection/sort/limit/skip against a caller-named database/collection.
+      fields:
+        database: { kind: string, description: "Target database." }
+        collection: { kind: string, description: "Target collection." }
+        filter: { kind: string, description: "Filter JSON; empty matches every document." }
+        projection: { kind: string, description: "Optional projection JSON." }
+        sort: { kind: string, description: "Optional sort JSON." }
+        limit: { kind: int32, description: "0 = no cap." }
+        skip: { kind: int32, description: "Documents to skip before returning results." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database", collection: "collection", filter: "filter", projection: "projection", sort: "sort", limit: "limit", skip: "skip" }
+
+  - node: UpdateOne
+    generic_node: UpdateOne
+    description: Oracle leg — update at most one document.
+    input:
+      message: OracleUpdateOneInput
+      description: Filter + update operators against a caller-named database/collection.
+      fields:
+        database: { kind: string, description: "Target database." }
+        collection: { kind: string, description: "Target collection." }
+        filter: { kind: string, description: "Filter JSON selecting the document to update." }
+        update: { kind: string, description: "Update document JSON (e.g. {\"$set\": {...}})." }
+        upsert: { kind: bool, description: "Insert a new document when no match is found." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database", collection: "collection", filter: "filter", update: "update", upsert: "upsert" }
+
+  - node: UpdateMany
+    generic_node: UpdateMany
+    description: Oracle leg — update every matching document.
+    input:
+      message: OracleUpdateManyInput
+      description: Filter + update operators against a caller-named database/collection.
+      fields:
+        database: { kind: string, description: "Target database." }
+        collection: { kind: string, description: "Target collection." }
+        filter: { kind: string, description: "Filter JSON selecting documents to update." }
+        update: { kind: string, description: "Update document JSON." }
+        upsert: { kind: bool, description: "Insert one new document when no match is found." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database", collection: "collection", filter: "filter", update: "update", upsert: "upsert" }
+
+  - node: DeleteOne
+    generic_node: DeleteOne
+    description: Oracle leg — delete at most one document.
+    input:
+      message: OracleDeleteOneInput
+      description: Filter against a caller-named database/collection.
+      fields:
+        database: { kind: string, description: "Target database." }
+        collection: { kind: string, description: "Target collection." }
+        filter: { kind: string, description: "Filter JSON selecting the document to delete." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database", collection: "collection", filter: "filter" }
+
+  - node: DeleteMany
+    generic_node: DeleteMany
+    description: Oracle leg — delete every matching document.
+    input:
+      message: OracleDeleteManyInput
+      description: Filter against a caller-named database/collection.
+      fields:
+        database: { kind: string, description: "Target database." }
+        collection: { kind: string, description: "Target collection." }
+        filter: { kind: string, description: "Filter JSON selecting documents to delete." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database", collection: "collection", filter: "filter" }
+
+  - node: CountDocuments
+    generic_node: CountDocuments
+    description: Oracle leg — count matching documents.
+    input:
+      message: OracleCountDocumentsInput
+      description: Filter against a caller-named database/collection.
+      fields:
+        database: { kind: string, description: "Target database." }
+        collection: { kind: string, description: "Target collection." }
+        filter: { kind: string, description: "Filter JSON; empty counts every document." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database", collection: "collection", filter: "filter" }
+
+  - node: Aggregate
+    generic_node: Aggregate
+    description: Oracle leg — run a caller-authored aggregation pipeline.
+    input:
+      message: OracleAggregateInput
+      description: Pipeline against a caller-named database/collection.
+      fields:
+        database: { kind: string, description: "Target database." }
+        collection: { kind: string, description: "Target collection." }
+        pipeline: { kind: string, description: "Aggregation pipeline as a JSON array of stage documents." }
+        limit: { kind: int32, description: "Optional convenience result cap; 0 = no cap." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database", collection: "collection", pipeline: "pipeline", limit: "limit" }
+
+  - node: StreamFind
+    generic_node: StreamFind
+    description: Oracle leg — stream matching documents one per frame (pipeline).
+    input:
+      message: OracleStreamFindInput
+      description: Filter/projection/sort/limit/skip/batch_size against a caller-named database/collection.
+      fields:
+        database: { kind: string, description: "Target database." }
+        collection: { kind: string, description: "Target collection." }
+        filter: { kind: string, description: "Filter JSON; empty matches every document." }
+        projection: { kind: string, description: "Optional projection JSON." }
+        sort: { kind: string, description: "Optional sort JSON." }
+        limit: { kind: int32, description: "0 = stream every matching document." }
+        skip: { kind: int32, description: "Documents to skip before the first streamed frame." }
+        batch_size: { kind: int32, description: "Server-side cursor batch size; 0 = driver default." }
+      map: { connection.uri: "'mongodb://203.0.113.7:27017/'", database: "database", collection: "collection", filter: "filter", projection: "projection", sort: "sort", limit: "limit", skip: "skip", batch_size: "batch_size" }

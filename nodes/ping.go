@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 
 	"christiangeorgelucas/mongo-connector/axiom"
 	gen "christiangeorgelucas/mongo-connector/gen"
@@ -25,7 +24,19 @@ func Ping(ctx context.Context, ax axiom.Context, input *gen.PingRequest) (*gen.P
 	}
 	defer client.Disconnect(context.Background())
 
-	opCtx, cancel := context.WithTimeout(ctx, opTimeout)
+	// Bounded by connectTimeout, not opTimeout: openClient already spent up
+	// to connectTimeout confirming reachability, so buildInfo — a trivial
+	// admin command on that now-known-good connection — gets its own
+	// short, SEPARATE budget rather than a second full-length operation
+	// timeout stacked on top. (An earlier version gave this call the full
+	// opTimeout AND added a redundant fallback client.Ping() on failure,
+	// which could push total worst-case latency past the platform's own
+	// invocation ceiling for a genuinely unreachable host — deployed
+	// testing caught the platform's own generic "context deadline
+	// exceeded" 502 firing before this node's own typed error could
+	// return. buildInfo needs no fallback re-check: openClient already IS
+	// the reachability check.)
+	opCtx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 
 	// buildInfo is the standard cross-implementation way to read back a
@@ -33,9 +44,6 @@ func Ping(ctx context.Context, ax axiom.Context, input *gen.PingRequest) (*gen.P
 	// than through a typed helper since Client has no dedicated method.
 	var result bson.M
 	if err := client.Database("admin").RunCommand(opCtx, bson.D{{Key: "buildInfo", Value: 1}}).Decode(&result); err != nil {
-		if pingErr := client.Ping(opCtx, readpref.Primary()); pingErr != nil {
-			return nil, fmt.Errorf("connecting to MongoDB deployment: %w", mapConnError(pingErr))
-		}
 		return nil, fmt.Errorf("running buildInfo: %w", mapOpError(err))
 	}
 
